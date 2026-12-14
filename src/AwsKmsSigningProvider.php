@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Chronicle\KmsAws;
 
 use Aws\Exception\AwsException;
+use Aws\Exception\CredentialsException;
 use Aws\Kms\KmsClient;
 use Chronicle\Signing\LocalVerifyProvider;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * AWS KMS signing provider for Chronicle.
@@ -77,6 +79,8 @@ class AwsKmsSigningProvider extends LocalVerifyProvider
             ]);
         } catch (AwsException $e) {
             throw $this->sanitizeKmsException('Sign', $e);
+        } catch (Throwable $e) {
+            throw $this->sanitizeClientFailure('Sign', $e);
         }
 
         $signature = $result->get('Signature');
@@ -116,5 +120,21 @@ class AwsKmsSigningProvider extends LocalVerifyProvider
     protected function cachedPublicKeyPem(): string
     {
         return $this->publicPem;
+    }
+
+    /**
+     * Rethrow any other failure of the SDK call - missing credentials, an
+     * endpoint that can't be resolved, a client-side validation error - as a
+     * sanitized RuntimeException, with only its class name.
+     *
+     * SECURITY - such an exception is created inside the SDK, so its trace holds
+     * the request params (for Sign, the payload digest), and a
+     * CredentialsException message can name the IAM role. It is not chained.
+     */
+    private function sanitizeClientFailure(string $operation, #[\SensitiveParameter] Throwable $e): RuntimeException
+    {
+        $reason = $e instanceof CredentialsException ? 'no AWS credentials' : (new \ReflectionClass($e))->getShortName();
+
+        return new RuntimeException("KMS $operation failed ($reason).");
     }
 }

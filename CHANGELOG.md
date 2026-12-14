@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A plaintext DEK no longer ends up in exception traces ([GHSA-3pv4-95w2-273g](https://github.com/laravel-chronicle/core/security/advisories/GHSA-3pv4-95w2-273g)). With `zend.exception_ignore_args` off, PHP's default when no php.ini sets it, a failed KMS `Encrypt` left the DEK in the exception's trace: as an argument of `wrap()`, `wrapFor()` and `encrypt()`, and in the command of the `AwsException` passed to `sanitizeKmsException()`. These parameters are now `#[\SensitiveParameter]`. The advisory covers core too: upgrade both.
+
+### Fixed
+
+- Every failure of a KMS call is now rethrown as a sanitized `RuntimeException`, not only an `AwsException` (#22). A `CredentialsException` came through unchanged, with a message that can name the IAM role and, for `Encrypt`, the plaintext DEK in the request params of its trace. The message is now `KMS <operation> failed (no AWS credentials).`, or names the exception class for any other failure.
+
 ---
 
 ## [1.3.0] - 2026-12-14
