@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The config file can be published with `php artisan vendor:publish --tag=chronicle-kms-config`. The 1.0.0 entry said the provider published it, but it never did (#7).
+- Tests that pin the `KmsClient` defaults: region `us-east-1`, no custom endpoint, API version `latest` (#7).
+
+### Fixed
+
+- README: the required core version is ^1.12, as in `composer.json` (#7).
+
+### CI
+
+- The test jobs no longer install Pint. Composer refuses Pint before 1.32.2 (advisory PKSA-dsy9-9bhh-pkx6) and later versions need PHP 8.3, so the PHP 8.2 jobs could not install the dependencies. The lint job still runs Pint.
+
 ---
 
 ## [1.2.0] - 2026-07-17

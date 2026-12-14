@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Aws\Exception\UnresolvedApiException;
 use Aws\Kms\KmsClient;
+use Chronicle\KmsAws\KmsAwsServiceProvider;
 use Chronicle\KmsAws\Tests\TestCase;
+use Illuminate\Support\ServiceProvider;
 
 uses(TestCase::class);
 
@@ -53,6 +55,14 @@ it('ignores an empty-string endpoint and falls back to the SDK default', functio
         ->toBe('https://kms.us-east-1.amazonaws.com');
 });
 
+it('builds the KmsClient with the latest API version by default', function () {
+    // 'latest' resolves to the newest KMS API version the installed SDK ships.
+    $latest = (new KmsClient(['region' => 'us-east-1', 'version' => 'latest']))
+        ->getApi()->getApiVersion();
+
+    expect(app(KmsClient::class)->getApi()->getApiVersion())->toBe($latest);
+});
+
 it('passes the configured version through to the client', function () {
     // A bogus version is rejected at construction - proof the config value
     // reaches the client rather than a hard-coded 'latest'.
@@ -74,4 +84,12 @@ it('lets an app-level re-bind of KmsClient win over this provider', function () 
     app()->instance(KmsClient::class, $sentinel);
 
     expect(app(KmsClient::class))->toBe($sentinel);
+});
+
+it('publishes the config file under the chronicle-kms-config tag', function () {
+    $paths = ServiceProvider::pathsToPublish(KmsAwsServiceProvider::class, 'chronicle-kms-config');
+
+    expect($paths)->toHaveCount(1)
+        ->and(realpath((string) array_key_first($paths)))->toBe(realpath(__DIR__.'/../../config/chronicle-kms.php'))
+        ->and(array_values($paths)[0])->toBe(config_path('chronicle-kms.php'));
 });
