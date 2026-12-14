@@ -197,7 +197,7 @@ use Chronicle\KmsAws\KmsKeyEncryptionProvider;
 ],
 ```
 
-Required IAM actions on the KEK: `kms:Encrypt`, `kms:Decrypt`. The `KmsClient` is
+Required IAM actions on the KEK: `kms:Encrypt`, `kms:Decrypt`, and `kms:DescribeKey` for `chronicle:doctor`. The `KmsClient` is
 resolved from the container (region from `AWS_DEFAULT_REGION`), so no extra wiring
 is needed beyond installing this package.
 
@@ -292,7 +292,7 @@ Deny `Decrypt` on the KEK for the app role unless the call carries the Chronicle
 - An `Allow` with this condition would not help: the default key policy and IAM policies on the role still allow `Decrypt` without context. Use `Deny`.
 - `StringNotEquals` also matches when the key is absent, so every `Decrypt` without the purpose is denied.
 - Add it only after the flag is on and every row was re-wrapped. Legacy rows can no longer be unwrapped under it.
-- Before adding it, confirm no unbound active rows remain. This must return 0:
+- Before adding it, confirm no unbound active rows remain. `php artisan chronicle:doctor` warns while any remain. Or run this query, which must return 0:
 
 ```sql
 SELECT count(*) FROM chronicle_subject_keys
@@ -329,6 +329,16 @@ php artisan vendor:publish --tag=chronicle-kms-config
 Credentials are never read from this config - they flow through the standard AWS credential chain (env vars, IAM roles, etc.). For anything these keys don't cover - a custom credential provider, or a fully custom client - re-bind `Aws\Kms\KmsClient` in your application's `AppServiceProvider`; that binding wins over this provider's default.
 
 ---
+
+## Doctor
+
+`php artisan chronicle:doctor` also checks the KMS keys, under the heading "AWS KMS". For every signing key on `AwsKmsSigningProvider` and for a KEK on `KmsKeyEncryptionProvider`, it calls `DescribeKey` once and fails a key that:
+
+- can't be reached with the current credentials, region and permissions (it shows the AWS error code),
+- is not enabled, for example disabled or pending deletion,
+- is of the wrong kind: signing needs `SIGN_VERIFY` with `ECC_NIST_P256`, the KEK needs `ENCRYPT_DECRYPT` with `SYMMETRIC_DEFAULT`.
+
+With `subject_context` on, it also warns while active subject keys are not bound to their subject yet. Nothing is reported for a provider you don't use. The check needs `kms:DescribeKey` on each key and changes nothing.
 
 ## License
 
