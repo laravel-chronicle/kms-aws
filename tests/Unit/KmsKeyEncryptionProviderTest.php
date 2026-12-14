@@ -374,3 +374,33 @@ it('wrapFor() and unwrapFor() sanitize KMS failures', function () {
         }
     }
 });
+
+it('parses subject_context with the usual boolean strings', function (array $extra, bool $bound) {
+    $has = null;
+    $provider = new KmsKeyEncryptionProvider(
+        config: ['key' => 'arn:aws:kms:us-east-1:123:key/abc'] + $extra,
+        client: makeMockKmsClientForKek([
+            function (CommandInterface $cmd) use (&$has): Result {
+                $has = isset($cmd['EncryptionContext']);
+
+                return new Result(['CiphertextBlob' => 'BLOB']);
+            },
+        ]),
+    );
+
+    $provider->wrapFor(random_bytes(32), 'App\Models\User', '42');
+
+    expect($has)->toBe($bound);
+})->with([
+    'true' => [['subject_context' => true], true],
+    '"1"' => [['subject_context' => '1'], true],
+    '"true"' => [['subject_context' => 'true'], true],
+    '"on"' => [['subject_context' => 'on'], true],
+    '"yes"' => [['subject_context' => 'yes'], true],
+    'false' => [['subject_context' => false], false],
+    '"0"' => [['subject_context' => '0'], false],
+    '"false"' => [['subject_context' => 'false'], false],
+    'empty string' => [['subject_context' => ''], false],
+    'null' => [['subject_context' => null], false],
+    'absent' => [[], false],
+]);

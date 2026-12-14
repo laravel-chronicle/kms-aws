@@ -20,7 +20,7 @@ use RuntimeException;
  * Config keys:
  *   key - KMS key ARN or id used for Encrypt/Decrypt (required)
  *   id  - Chronicle kekId stored in subject_keys.kek_id (optional, defaults to the key)
- *   subject_context - bool, default false. When true, wrapFor() binds each wrapped DEK
+ *   subject_context - bool (or "1"/"true"/"on"/"yes"), default false. When true, wrapFor() binds each wrapped DEK
  *       to its subject via a KMS EncryptionContext and stores it as `kms1:` + base64.
  *       Unwrapping never reads this flag: `kms1:` values use the context, others do not.
  *
@@ -56,7 +56,7 @@ final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvide
         $id = $config['id'] ?? null;
         $this->kekId = is_string($id) && $id !== '' ? $id : $key;
 
-        $this->subjectContext = ($config['subject_context'] ?? false) === true;
+        $this->subjectContext = filter_var($config['subject_context'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
         $this->kms = $client;
     }
