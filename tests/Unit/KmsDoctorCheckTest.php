@@ -170,6 +170,16 @@ it('fails a key when the KMS client cannot be built, and goes on', function () {
         ->and($results[0]->fix)->toContain('AWS_DEFAULT_REGION');
 });
 
+it('names the timeouts in the fix when a bad timeout stops the client', function () {
+    kmsDoctorUseSigning();
+    config()->set('chronicle-kms.timeout', 'five');
+
+    $results = kmsDoctor();
+
+    expect(kmsDoctorStatuses($results))->toBe([DoctorStatus::Failure])
+        ->and($results[0]->fix)->toContain('CHRONICLE_KMS_TIMEOUT');
+});
+
 it('passes the active signing key and a KEK of the right kind', function () {
     kmsDoctorUseSigning();
     kmsDoctorUseKek();
@@ -181,6 +191,49 @@ it('passes the active signing key and a KEK of the right kind', function () {
         ->and(kmsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Ok])
         ->and($results[0]->message)->toContain('kms-1')->toContain(KMS_DOCTOR_SIGNING_ARN)
         ->and($results[1]->message)->toContain(KMS_DOCTOR_KEK_ARN);
+});
+
+it('warns when the KEK is an alias, and names the key it points to', function (string $alias) {
+    kmsDoctorUseKek();
+    config(['chronicle.encryption.kek.key' => $alias]);
+    kmsDoctorAnswers([kmsDoctorKey('ENCRYPT_DECRYPT', 'SYMMETRIC_DEFAULT', extra: ['Arn' => KMS_DOCTOR_KEK_ARN])]);
+
+    $results = kmsDoctor();
+
+    expect(kmsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Warning])
+        ->and($results[1]->message)->toContain($alias)->toContain(KMS_DOCTOR_KEK_ARN)
+        ->and($results[1]->fix)->toContain(KMS_DOCTOR_KEK_ARN)->toContain('rotate-kek');
+})->with([
+    'alias name' => ['alias/chronicle-kek'],
+    'alias ARN' => ['arn:aws:kms:us-east-1:111122223333:alias/chronicle-kek'],
+]);
+
+it('warns when the active signing key is an alias', function () {
+    kmsDoctorUseSigning();
+    config(['chronicle.signing.keys.kms-1.key_arn' => 'alias/chronicle-signing']);
+    kmsDoctorAnswers([kmsDoctorKey('SIGN_VERIFY', 'ECC_NIST_P256', extra: ['Arn' => KMS_DOCTOR_SIGNING_ARN])]);
+
+    $results = kmsDoctor();
+
+    expect(kmsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Warning])
+        ->and($results[1]->message)->toContain('alias/chronicle-signing')->toContain(KMS_DOCTOR_SIGNING_ARN)
+        ->and($results[1]->fix)->toContain(KMS_DOCTOR_SIGNING_ARN)->toContain('public key');
+});
+
+it('does not warn about an alias that cannot be reached, only fails it', function () {
+    kmsDoctorUseKek();
+    config(['chronicle.encryption.kek.key' => 'alias/missing']);
+    kmsDoctorAnswers([fn (CommandInterface $cmd) => new AwsException('not found', $cmd, ['code' => 'NotFoundException'])]);
+
+    expect(kmsDoctorStatuses(kmsDoctor()))->toBe([DoctorStatus::Failure]);
+});
+
+it('does not take a key id or key ARN that mentions an alias for an alias', function () {
+    kmsDoctorUseKek();
+    config(['chronicle.encryption.kek.key' => 'arn:aws:kms:us-east-1:111122223333:key/alias-like-0000']);
+    kmsDoctorAnswers([kmsDoctorKekKey()]);
+
+    expect(kmsDoctorStatuses(kmsDoctor()))->toBe([DoctorStatus::Ok]);
 });
 
 it('checks a subclass of the providers, and a class name with a leading backslash', function (string $provider) {

@@ -6,6 +6,7 @@ namespace Chronicle\KmsAws;
 
 use Aws\Kms\KmsClient;
 use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
 
 /**
  * Registers a KmsClient singleton shaped from the chronicle-kms config.
@@ -16,6 +17,9 @@ use Illuminate\Support\ServiceProvider;
  *              CHRONICLE_KMS_ENDPOINT); when unset, no endpoint is passed and the
  *              SDK derives it from the region
  *   version  - KMS API version (env CHRONICLE_KMS_VERSION, default 'latest')
+ *   connect_timeout, timeout - seconds to wait for a connection and for a
+ *              whole request (env CHRONICLE_KMS_CONNECT_TIMEOUT, default 2;
+ *              CHRONICLE_KMS_TIMEOUT, default 5); 0 turns one off
  *
  * Publish the config file with `php artisan vendor:publish --tag=chronicle-kms-config`.
  *
@@ -58,11 +62,38 @@ class KmsAwsServiceProvider extends ServiceProvider
                 $args['endpoint'] = $endpoint;
             }
 
+            $args['http'] = [
+                'connect_timeout' => self::seconds('connect_timeout', 2.0),
+                'timeout' => self::seconds('timeout', 5.0),
+            ];
+
             return new KmsClient($args);
         });
 
         // chronicle:doctor (core 1.18+) runs every check with this tag.
         $this->app->tag([KmsDoctorCheck::class], 'chronicle.doctor');
+    }
+
+    /**
+     * A timeout from the chronicle-kms config, in seconds. Empty means the
+     * default, 0 means no timeout.
+     */
+    private static function seconds(string $key, float $default): float
+    {
+        /** @var mixed $value */
+        $value = config("chronicle-kms.$key");
+
+        if ($value === null || $value === '') {
+            return $default;
+        }
+
+        if (! is_numeric($value) || (float) $value < 0) {
+            throw new InvalidArgumentException(
+                "chronicle-kms.$key must be a number of seconds, 0 or more."
+            );
+        }
+
+        return (float) $value;
     }
 
     public function boot(): void

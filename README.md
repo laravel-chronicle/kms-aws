@@ -190,7 +190,7 @@ use Chronicle\KmsAws\KmsKeyEncryptionProvider;
     'enabled' => true,
     'kek' => [
         'provider' => KmsKeyEncryptionProvider::class,
-        'key' => env('CHRONICLE_KMS_KEK_ARN'),   // KMS key ARN/id for Encrypt/Decrypt
+        'key' => env('CHRONICLE_KMS_KEK_ARN'),   // KMS key ARN for Encrypt/Decrypt, not an alias
         'id'  => env('CHRONICLE_KMS_KEK_ID'),     // kekId recorded per subject key
         'subject_context' => env('CHRONICLE_KMS_SUBJECT_CONTEXT', false), // optional, see below
     ],
@@ -200,6 +200,18 @@ use Chronicle\KmsAws\KmsKeyEncryptionProvider;
 Required IAM actions on the KEK: `kms:Encrypt`, `kms:Decrypt`, and `kms:DescribeKey` for `chronicle:doctor`. The `KmsClient` is
 resolved from the container (region from `AWS_DEFAULT_REGION`), so no extra wiring
 is needed beyond installing this package.
+
+### Use the key ARN, not an alias
+
+Set `key` (and a signing key's `key_arn`) to the key ARN or key id. An alias (`alias/...`, or an alias ARN) works, but:
+
+- Every `Decrypt` names the configured key. Repoint the alias, and every wrapped DEK stops unwrapping until it points back.
+- New DEKs are wrapped under whatever key the alias points to. Someone allowed `kms:UpdateAlias` can send new wraps to another key in the account.
+- A signing alias that is repointed signs with a key the cached public key doesn't match.
+
+To change the KEK, run `chronicle:encryption:rotate-kek`; don't repoint an alias. KMS automatic key rotation is fine: the key id stays the same and old ciphertext still decrypts.
+
+To move off an alias, set `key` to the ARN it points to (`chronicle:doctor` shows it). The wrapped DEKs were made under that key, so they still unwrap. Also set the kek `id`, if you haven't, to the alias: otherwise the kek_id recorded for new subject keys changes from the alias to the ARN.
 
 ### Bind wrapped keys to their subject (optional)
 
@@ -318,7 +330,17 @@ CHRONICLE_KMS_ENDPOINT=http://localhost:4566
 
 # Optional: pin the KMS API version (defaults to 'latest')
 CHRONICLE_KMS_VERSION=latest
+
+# Optional: seconds to wait for a connection, and for a whole request (defaults 2 and 5)
+CHRONICLE_KMS_CONNECT_TIMEOUT=2
+CHRONICLE_KMS_TIMEOUT=5
 ```
+
+About the timeouts:
+
+- Without them a KMS call that hangs blocks its caller with no limit. A checkpoint signs while it holds the stream's lock, so ledger writes to that stream wait too.
+- The SDK retries a failed call, so one call can take a few times the timeout.
+- Decimals are fine. `0` turns a timeout off. An empty value means the default. Anything else, a negative number included, stops the client from being built, and `chronicle:doctor` names the timeouts.
 
 The env vars are enough. To change the config file itself, publish it:
 
@@ -342,6 +364,7 @@ More:
 
 - A signing key on `AwsKmsSigningProvider` that is not the active key is skipped: it verifies with its cached public key and needs no KMS access.
 - With `subject_context` on, it warns while active subject keys are not bound to their subject yet.
+- It warns when a key that passed is set as an alias, and names the key ARN the alias points to. See [Use the key ARN, not an alias](#use-the-key-arn-not-an-alias).
 - Nothing is reported for a provider you don't use, and the KMS client is built only when a KMS key is found.
 - The check needs `kms:DescribeKey` on each key checked and changes nothing.
 
