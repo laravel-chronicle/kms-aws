@@ -220,7 +220,10 @@ Requires `laravel-chronicle/core` 1.19 or later. Turn it on in the KEK block:
 CHRONICLE_KMS_SUBJECT_CONTEXT=true
 ```
 
-The flag accepts `true` and the strings `'1'`, `'true'`, `'on'` and `'yes'`. The default is off.
+The flag accepts `true` and the strings `'1'`, `'true'`, `'on'` and `'yes'`. The default is off. Any other value, a typo included, means off.
+
+- Setting `CHRONICLE_KMS_SUBJECT_CONTEXT` does nothing unless your published `config/chronicle.php` has the `'subject_context'` line above in `encryption.kek`. Core's default block does not have it.
+- To confirm binding is on, create a subject key and check that its `wrapped_dek` starts with `kms1:`. Or check that the CloudTrail `Encrypt` event shows `chronicle:subject_id` in its encryption context.
 
 - Encryption context: `chronicle:purpose` = `subject-dek`, `chronicle:subject_type`, `chronicle:subject_id`.
 - A bound wrap is stored as `kms1:` followed by the base64 KMS ciphertext. A value without the prefix is a legacy, unbound wrap.
@@ -249,8 +252,9 @@ What it does not protect against:
 Rows wrapped before the flag stay unbound until they are re-wrapped. With the same KMS key:
 
 1. Turn the flag on.
-2. Set a new KEK `id`.
-3. Run the rotation:
+2. Restart long-running workers so they load the new config: `php artisan queue:restart`, `php artisan horizon:terminate`, or an Octane reload. A stale worker keeps writing unbound rows under the old id.
+3. Set a new KEK `id`.
+4. Run the rotation:
 
 ```bash
 php artisan chronicle:encryption:rotate-kek --old-key=<same key ARN> --old-kek-id=<previous id>
@@ -259,6 +263,7 @@ php artisan chronicle:encryption:rotate-kek --old-key=<same key ARN> --old-kek-i
 - For KMS, `--old-key` is the key ARN or id, not a base64 key.
 - Turn the flag on before this run. With the flag off, rotation re-wraps legacy rows into legacy rows and reports success.
 - Rows already bound under the old id are re-wrapped with their own subject.
+- If you never set `CHRONICLE_KMS_KEK_ID` (the kek `id`), the previous kek_id is the key ARN or id itself. Then `--old-kek-id` is that value.
 
 #### CloudTrail and the doctor
 
@@ -287,6 +292,14 @@ Deny `Decrypt` on the KEK for the app role unless the call carries the Chronicle
 - An `Allow` with this condition would not help: the default key policy and IAM policies on the role still allow `Decrypt` without context. Use `Deny`.
 - `StringNotEquals` also matches when the key is absent, so every `Decrypt` without the purpose is denied.
 - Add it only after the flag is on and every row was re-wrapped. Legacy rows can no longer be unwrapped under it.
+- Before adding it, confirm no unbound active rows remain. This must return 0:
+
+```sql
+SELECT count(*) FROM chronicle_subject_keys
+WHERE status = 'active' AND wrapped_dek IS NOT NULL AND wrapped_dek NOT LIKE 'kms1:%';
+```
+
+- The table name is `chronicle_subject_keys` unless you changed `chronicle.tables.subject_keys` (env `CHRONICLE_TABLE_SUBJECT_KEYS`).
 - With the flag off, the doctor's round trip is unbound and is denied too.
 - It covers `Decrypt` only. `Encrypt` calls (plain `wrap()`, wraps with the flag off) are not restricted by it.
 
