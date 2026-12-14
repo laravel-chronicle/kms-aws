@@ -33,7 +33,7 @@
   "require": {
     "php": "^8.2",
     "ext-openssl": "*",
-    "laravel-chronicle/core": "^1.12",
+    "laravel-chronicle/core": "^1.19",
     "aws/aws-sdk-php": "^3.0"
   },
   "require-dev": {

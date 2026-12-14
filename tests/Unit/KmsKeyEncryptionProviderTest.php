@@ -247,3 +247,130 @@ it('unwrap() rejects a corrupted wrapped DEK instead of passing garbage downstre
     expect(fn () => $provider->unwrap($corrupted))
         ->toThrow(InvalidArgumentException::class);
 });
+
+// ---------------------------------------------------------------------------
+// Subject-bound wrapping (EncryptionContext)
+// ---------------------------------------------------------------------------
+
+function subjectContextProvider(array $responses, bool $flag): KmsKeyEncryptionProvider
+{
+    return new KmsKeyEncryptionProvider(
+        config: ['key' => 'arn:aws:kms:us-east-1:123:key/abc', 'id' => 'kms-prod', 'subject_context' => $flag],
+        client: makeMockKmsClientForKek($responses),
+    );
+}
+
+function expectedSubjectContext(): array
+{
+    return [
+        'chronicle:purpose' => 'subject-dek',
+        'chronicle:subject_type' => 'App\Models\User',
+        'chronicle:subject_id' => '42',
+    ];
+}
+
+it('wrapFor() with the flag on sends the EncryptionContext and prefixes kms1:', function () {
+    $captured = null;
+    $provider = subjectContextProvider([
+        function (CommandInterface $cmd) use (&$captured): Result {
+            $captured = $cmd['EncryptionContext'];
+
+            return new Result(['CiphertextBlob' => 'BLOB']);
+        },
+    ], true);
+
+    expect($provider->wrapFor(random_bytes(32), 'App\Models\User', '42'))->toBe('kms1:'.base64_encode('BLOB'))
+        ->and($captured)->toBe(expectedSubjectContext());
+});
+
+it('wrapFor() with the flag off sends no EncryptionContext and returns plain base64', function () {
+    $has = null;
+    $provider = subjectContextProvider([
+        function (CommandInterface $cmd) use (&$has): Result {
+            $has = isset($cmd['EncryptionContext']);
+
+            return new Result(['CiphertextBlob' => 'BLOB']);
+        },
+    ], false);
+
+    expect($provider->wrapFor(random_bytes(32), 'App\Models\User', '42'))->toBe(base64_encode('BLOB'))
+        ->and($has)->toBeFalse();
+});
+
+it('wrap() stays unbound even with the flag on', function () {
+    $has = null;
+    $provider = subjectContextProvider([
+        function (CommandInterface $cmd) use (&$has): Result {
+            $has = isset($cmd['EncryptionContext']);
+
+            return new Result(['CiphertextBlob' => 'BLOB']);
+        },
+    ], true);
+
+    expect($provider->wrap(random_bytes(32)))->toBe(base64_encode('BLOB'))
+        ->and($has)->toBeFalse();
+});
+
+it('unwrapFor() decrypts kms1: values with the context and legacy values without, regardless of the flag', function (bool $flag) {
+    $dek = random_bytes(32);
+    $seen = [];
+    $capture = function (CommandInterface $cmd) use (&$seen, $dek): Result {
+        $seen[] = isset($cmd['EncryptionContext']) ? $cmd['EncryptionContext'] : null;
+
+        return new Result(['Plaintext' => $dek]);
+    };
+    $provider = subjectContextProvider([$capture, $capture], $flag);
+
+    expect($provider->unwrapFor('kms1:'.base64_encode('BLOB'), 'App\Models\User', '42'))->toBe($dek)
+        ->and($provider->unwrapFor(base64_encode('BLOB'), 'App\Models\User', '42'))->toBe($dek)
+        ->and($seen)->toBe([expectedSubjectContext(), null]);
+})->with([true, false]);
+
+it('unwrap() refuses a kms1: value and names unwrapFor() without calling KMS', function () {
+    $provider = subjectContextProvider([], false);
+
+    $provider->unwrap('kms1:'.base64_encode('BLOB'));
+})->throws(InvalidArgumentException::class, 'unwrapFor()');
+
+it('unwrapFor() rejects invalid base64 after the kms1: prefix without calling KMS', function () {
+    $provider = subjectContextProvider([], true);
+
+    $provider->unwrapFor('kms1:%%%', 'App\Models\User', '42');
+})->throws(InvalidArgumentException::class, 'not valid base64');
+
+it('wrapFor() rejects empty or invalid UTF-8 subjects before calling KMS', function (string $type, string $id) {
+    $provider = subjectContextProvider([], true);
+
+    $provider->wrapFor(random_bytes(32), $type, $id);
+})->throws(InvalidArgumentException::class)->with([
+    'empty type' => ['', '42'],
+    'empty id' => ['App\Models\User', ''],
+    'invalid utf-8 id' => ['App\Models\User', "4\xff"],
+    'invalid utf-8 type' => ["App\xff", '42'],
+]);
+
+it('wrapFor() and unwrapFor() sanitize KMS failures', function () {
+    $dek = 'SENSITIVE-DEK-MARKER-0123456789abcdef';
+
+    foreach ([
+        'Encrypt' => fn (KmsKeyEncryptionProvider $p) => $p->wrapFor($dek, 'App\Models\User', '42'),
+        'Decrypt' => fn (KmsKeyEncryptionProvider $p) => $p->unwrapFor('kms1:'.base64_encode('BLOB'), 'App\Models\User', '42'),
+    ] as $op => $call) {
+        $provider = new KmsKeyEncryptionProvider(
+            config: ['key' => 'arn:aws:kms:us-east-1:123:key/abc', 'subject_context' => true],
+            client: kmsClientRaisingAwsExceptionForKek(),
+        );
+
+        try {
+            $call($provider);
+            $this->fail("$op should have thrown.");
+        } catch (Throwable $e) {
+            expect($e)->toBeInstanceOf(RuntimeException::class)
+                ->and($e)->not->toBeInstanceOf(AwsException::class)
+                ->and($e->getPrevious())->toBeNull()
+                ->and((string) $e)->not->toContain($dek)
+                ->and($e->getMessage())->toContain($op)
+                ->and($e->getMessage())->toContain('AccessDeniedException');
+        }
+    }
+});

@@ -6,7 +6,7 @@ namespace Chronicle\KmsAws;
 
 use Aws\Exception\AwsException;
 use Aws\Kms\KmsClient;
-use Chronicle\Contracts\KeyEncryptionProvider;
+use Chronicle\Contracts\SubjectBoundKeyEncryptionProvider;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -20,12 +20,19 @@ use RuntimeException;
  * Config keys:
  *   key - KMS key ARN or id used for Encrypt/Decrypt (required)
  *   id  - Chronicle kekId stored in subject_keys.kek_id (optional, defaults to the key)
+ *   subject_context - bool, default false. When true, wrapFor() binds each wrapped DEK
+ *       to its subject via a KMS EncryptionContext and stores it as `kms1:` + base64.
+ *       Unwrapping never reads this flag: `kms1:` values use the context, others do not.
  *
  * Required IAM actions on the KEK: kms:Encrypt, kms:Decrypt.
  */
-final class KmsKeyEncryptionProvider implements KeyEncryptionProvider
+final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvider
 {
+    private const BOUND_PREFIX = 'kms1:';
+
     protected string $keyId;
+
+    protected bool $subjectContext;
 
     protected string $kekId;
 
@@ -49,27 +56,30 @@ final class KmsKeyEncryptionProvider implements KeyEncryptionProvider
         $id = $config['id'] ?? null;
         $this->kekId = is_string($id) && $id !== '' ? $id : $key;
 
+        $this->subjectContext = ($config['subject_context'] ?? false) === true;
+
         $this->kms = $client;
     }
 
     public function wrap(string $dek): string
     {
-        try {
-            $result = $this->kms->encrypt([
-                'KeyId' => $this->keyId,
-                'Plaintext' => $dek,
-            ]);
-        } catch (AwsException $e) {
-            throw $this->sanitizeKmsException('Encrypt', $e);
+        return base64_encode($this->encrypt($dek, null));
+    }
+
+    /**
+     * Wrap a DEK bound to its subject. With `subject_context` on, KMS Encrypt gets an
+     * EncryptionContext and the result is stored as `kms1:` + base64; with it off
+     * this is identical to wrap().
+     */
+    public function wrapFor(string $dek, string $subjectType, string $subjectId): string
+    {
+        if (! $this->subjectContext) {
+            return $this->wrap($dek);
         }
 
-        $blob = $result->get('CiphertextBlob');
+        $context = $this->context($subjectType, $subjectId);
 
-        if (! is_string($blob)) {
-            throw new RuntimeException('KMS Encrypt did not return a CiphertextBlob.');
-        }
-
-        return base64_encode($blob);
+        return self::BOUND_PREFIX.base64_encode($this->encrypt($dek, $context));
     }
 
     /**
@@ -85,17 +95,105 @@ final class KmsKeyEncryptionProvider implements KeyEncryptionProvider
      */
     public function unwrap(string $wrapped): string
     {
-        $blob = base64_decode($wrapped, true);
+        if (str_starts_with($wrapped, self::BOUND_PREFIX)) {
+            throw new InvalidArgumentException(
+                'Wrapped DEK is bound to its subject (kms1:); use unwrapFor() to unwrap it.'
+            );
+        }
+
+        return $this->decrypt($this->decode($wrapped), null);
+    }
+
+    /**
+     * Unwrap a DEK for a subject. `kms1:` values are decrypted with the subject's
+     * EncryptionContext, anything else is legacy and decrypted without one. The
+     * `subject_context` flag is never read here. The same SECURITY note as
+     * unwrap() applies to the returned plaintext.
+     */
+    public function unwrapFor(string $wrapped, string $subjectType, string $subjectId): string
+    {
+        if (! str_starts_with($wrapped, self::BOUND_PREFIX)) {
+            return $this->decrypt($this->decode($wrapped), null);
+        }
+
+        $blob = $this->decode(substr($wrapped, strlen(self::BOUND_PREFIX)));
+
+        return $this->decrypt($blob, $this->context($subjectType, $subjectId));
+    }
+
+    public function kekId(): string
+    {
+        return $this->kekId;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function context(string $subjectType, string $subjectId): array
+    {
+        foreach (['type' => $subjectType, 'id' => $subjectId] as $name => $value) {
+            if ($value === '' || ! mb_check_encoding($value, 'UTF-8')) {
+                throw new InvalidArgumentException("Subject $name must be a non-empty valid UTF-8 string.");
+            }
+        }
+
+        return [
+            'chronicle:purpose' => 'subject-dek',
+            'chronicle:subject_type' => $subjectType,
+            'chronicle:subject_id' => $subjectId,
+        ];
+    }
+
+    private function decode(string $base64): string
+    {
+        $blob = base64_decode($base64, true);
 
         if ($blob === false) {
             throw new InvalidArgumentException('Wrapped DEK is not valid base64.');
         }
 
+        return $blob;
+    }
+
+    /**
+     * @param  array<string, string>|null  $context
+     */
+    private function encrypt(string $dek, ?array $context): string
+    {
+        $params = ['KeyId' => $this->keyId, 'Plaintext' => $dek];
+
+        if ($context !== null) {
+            $params['EncryptionContext'] = $context;
+        }
+
         try {
-            $result = $this->kms->decrypt([
-                'KeyId' => $this->keyId,
-                'CiphertextBlob' => $blob,
-            ]);
+            $result = $this->kms->encrypt($params);
+        } catch (AwsException $e) {
+            throw $this->sanitizeKmsException('Encrypt', $e);
+        }
+
+        $blob = $result->get('CiphertextBlob');
+
+        if (! is_string($blob)) {
+            throw new RuntimeException('KMS Encrypt did not return a CiphertextBlob.');
+        }
+
+        return $blob;
+    }
+
+    /**
+     * @param  array<string, string>|null  $context
+     */
+    private function decrypt(string $blob, ?array $context): string
+    {
+        $params = ['KeyId' => $this->keyId, 'CiphertextBlob' => $blob];
+
+        if ($context !== null) {
+            $params['EncryptionContext'] = $context;
+        }
+
+        try {
+            $result = $this->kms->decrypt($params);
         } catch (AwsException $e) {
             throw $this->sanitizeKmsException('Decrypt', $e);
         }
@@ -107,11 +205,6 @@ final class KmsKeyEncryptionProvider implements KeyEncryptionProvider
         }
 
         return $plaintext;
-    }
-
-    public function kekId(): string
-    {
-        return $this->kekId;
     }
 
     /**
