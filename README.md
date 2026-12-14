@@ -32,7 +32,7 @@ The package auto-discovers its service provider via Laravel's package discovery.
 
 - PHP 8.2+
 - `ext-openssl`
-- `laravel-chronicle/core` ^1.12
+- `laravel-chronicle/core` ^1.19
 - AWS SDK for PHP ^3.0
 
 ---
@@ -192,6 +192,7 @@ use Chronicle\KmsAws\KmsKeyEncryptionProvider;
         'provider' => KmsKeyEncryptionProvider::class,
         'key' => env('CHRONICLE_KMS_KEK_ARN'),   // KMS key ARN/id for Encrypt/Decrypt
         'id'  => env('CHRONICLE_KMS_KEK_ID'),     // kekId recorded per subject key
+        'subject_context' => env('CHRONICLE_KMS_SUBJECT_CONTEXT', false), // optional, see below
     ],
 ],
 ```
@@ -199,6 +200,91 @@ use Chronicle\KmsAws\KmsKeyEncryptionProvider;
 Required IAM actions on the KEK: `kms:Encrypt`, `kms:Decrypt`. The `KmsClient` is
 resolved from the container (region from `AWS_DEFAULT_REGION`), so no extra wiring
 is needed beyond installing this package.
+
+### Bind wrapped keys to their subject (optional)
+
+By default a wrapped DEK carries no KMS encryption context. With subject binding on, every wrap and unwrap passes the subject as encryption context. CloudTrail then logs which subject's key each `Encrypt` and `Decrypt` touched.
+
+Requires `laravel-chronicle/core` 1.19 or later. Turn it on in the KEK block:
+
+```php
+'kek' => [
+    'provider' => KmsKeyEncryptionProvider::class,
+    'key' => env('CHRONICLE_KMS_KEK_ARN'),
+    'id'  => env('CHRONICLE_KMS_KEK_ID'),
+    'subject_context' => env('CHRONICLE_KMS_SUBJECT_CONTEXT', false),
+],
+```
+
+```dotenv
+CHRONICLE_KMS_SUBJECT_CONTEXT=true
+```
+
+The flag accepts `true` and the strings `'1'`, `'true'`, `'on'` and `'yes'`. The default is off.
+
+- Encryption context: `chronicle:purpose` = `subject-dek`, `chronicle:subject_type`, `chronicle:subject_id`.
+- A bound wrap is stored as `kms1:` followed by the base64 KMS ciphertext. A value without the prefix is a legacy, unbound wrap.
+- The flag only affects new wraps. Unwrapping never reads it: a `kms1:` value unwraps with the context, a legacy value unwraps without.
+- A wrap with an empty or invalid UTF-8 subject type or id is refused before any KMS call.
+- Plain `unwrap()` of a `kms1:` value throws `InvalidArgumentException`. Core calls `unwrapFor()` with the subject instead.
+
+What it gives you:
+
+- A per-subject record in CloudTrail, outside the application.
+- A wrapped DEK copied to another subject's row no longer unwraps.
+
+What it does not protect against:
+
+- Someone who holds a wrapped DEK and `kms:Decrypt` permission. The context is not secret.
+- Crypto-shredding still rests on erasing the wrapped DEK and on who may call `Decrypt`.
+
+#### Turn it on safely
+
+- Deploy this version everywhere with the flag off first. Then turn the flag on.
+- Do not downgrade kms-aws after turning it on. Older versions cannot read `kms1:` values.
+- Never edit `subject_type` or `subject_id` in subject key rows after turning it on. Unwrapping needs the original values, and rotation cannot repair such a row.
+
+#### Re-wrap existing rows
+
+Rows wrapped before the flag stay unbound until they are re-wrapped. With the same KMS key:
+
+1. Turn the flag on.
+2. Set a new KEK `id`.
+3. Run the rotation:
+
+```bash
+php artisan chronicle:encryption:rotate-kek --old-key=<same key ARN> --old-kek-id=<previous id>
+```
+
+- For KMS, `--old-key` is the key ARN or id, not a base64 key.
+- Turn the flag on before this run. With the flag off, rotation re-wraps legacy rows into legacy rows and reports success.
+- Rows already bound under the old id are re-wrapped with their own subject.
+
+#### CloudTrail and the doctor
+
+- Subject types and ids appear in plain text in the CloudTrail log. They stay there after an erasure. The ledger keeps subject references after an erasure too.
+- `chronicle:doctor` runs a round trip under the placeholder subject type `chronicle:doctor`, id `round-trip`. Each run shows in CloudTrail under that subject. With the flag off the round trip is unbound.
+- The purpose stays `subject-dek`, so a key policy conditioned on the purpose still allows the doctor.
+
+#### Key policy example
+
+Limit `Decrypt` to calls that carry the Chronicle purpose:
+
+```json
+{
+  "Effect": "Allow",
+  "Principal": { "AWS": "arn:aws:iam::111122223333:role/chronicle-app" },
+  "Action": "kms:Decrypt",
+  "Resource": "*",
+  "Condition": {
+    "StringEquals": {
+      "kms:EncryptionContext:chronicle:purpose": "subject-dek"
+    }
+  }
+}
+```
+
+This blocks `Decrypt` without context, so it also blocks legacy unbound values. Re-wrap them first.
 
 ### KmsClient options
 
