@@ -32,7 +32,7 @@ The package auto-discovers its service provider via Laravel's package discovery.
 
 - PHP 8.2+
 - `ext-openssl`
-- `laravel-chronicle/core` ^1.10
+- `laravel-chronicle/core` ^1.12
 - AWS SDK for PHP ^3.0
 
 ---
@@ -215,6 +215,12 @@ CHRONICLE_KMS_ENDPOINT=http://localhost:4566
 
 # Optional: pin the KMS API version (defaults to 'latest')
 CHRONICLE_KMS_VERSION=latest
+```
+
+The env vars are enough. To change the config file itself, publish it:
+
+```bash
+php artisan vendor:publish --tag=chronicle-kms-config
 ```
 
 Credentials are never read from this config - they flow through the standard AWS credential chain (env vars, IAM roles, etc.). For anything these keys don't cover - a custom credential provider, or a fully custom client - re-bind `Aws\Kms\KmsClient` in your application's `AppServiceProvider`; that binding wins over this provider's default.

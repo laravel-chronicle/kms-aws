@@ -17,6 +17,8 @@ use Illuminate\Support\ServiceProvider;
  *              SDK derives it from the region
  *   version  - KMS API version (env CHRONICLE_KMS_VERSION, default 'latest')
  *
+ * Publish the config file with `php artisan vendor:publish --tag=chronicle-kms-config`.
+ *
  * Environment variables for credentials (never read from config - they flow
  * through the standard AWS credential chain):
  *   AWS_ACCESS_KEY_ID     - AWS credentials (omit when using EC2/ECS IAM roles)
@@ -58,5 +60,12 @@ class KmsAwsServiceProvider extends ServiceProvider
 
             return new KmsClient($args);
         });
+    }
+
+    public function boot(): void
+    {
+        $this->publishes([
+            __DIR__.'/../config/chronicle-kms.php' => config_path('chronicle-kms.php'),
+        ], 'chronicle-kms-config');
     }
 }
