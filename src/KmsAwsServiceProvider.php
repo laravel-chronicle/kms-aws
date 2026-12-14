@@ -60,6 +60,9 @@ class KmsAwsServiceProvider extends ServiceProvider
 
             return new KmsClient($args);
         });
+
+        // chronicle:doctor (core 1.18+) runs every check with this tag.
+        $this->app->tag([KmsDoctorCheck::class], 'chronicle.doctor');
     }
 
     public function boot(): void

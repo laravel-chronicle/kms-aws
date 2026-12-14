@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Aws\Exception\UnresolvedApiException;
 use Aws\Kms\KmsClient;
 use Chronicle\KmsAws\KmsAwsServiceProvider;
+use Chronicle\KmsAws\KmsDoctorCheck;
 use Chronicle\KmsAws\Tests\TestCase;
 use Illuminate\Support\ServiceProvider;
 
@@ -92,4 +93,11 @@ it('publishes the config file under the chronicle-kms-config tag', function () {
     expect($paths)->toHaveCount(1)
         ->and(realpath((string) array_key_first($paths)))->toBe(realpath(__DIR__.'/../../config/chronicle-kms.php'))
         ->and(array_values($paths)[0])->toBe(config_path('chronicle-kms.php'));
+});
+
+it('adds the KMS check to chronicle:doctor', function () {
+    $tagged = iterator_to_array(app()->tagged('chronicle.doctor'), false);
+
+    expect(array_map(fn (object $check) => $check::class, $tagged))
+        ->toContain(KmsDoctorCheck::class);
 });
