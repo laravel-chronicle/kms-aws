@@ -9,6 +9,7 @@ use Aws\Exception\CredentialsException;
 use Aws\Kms\KmsClient;
 use Chronicle\Contracts\DoctorCheck;
 use Chronicle\Doctor\DoctorResult;
+use Chronicle\Doctor\DoctorStatus;
 use Chronicle\Encryption\SubjectKey;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Eloquent\Builder;
@@ -78,7 +79,10 @@ final class KmsDoctorCheck implements DoctorCheck
                 continue;
             }
 
-            yield $this->describe("Signing key $id ($arn)", $arn, 'SIGN_VERIFY', 'ECC_NIST_P256');
+            yield from $this->describe(
+                "Signing key $id ($arn)", $arn, 'SIGN_VERIFY', 'ECC_NIST_P256',
+                'Repointing the alias would sign with another key, and the cached public key would no longer match.',
+            );
         }
     }
 
@@ -115,14 +119,52 @@ final class KmsDoctorCheck implements DoctorCheck
             }
         }
 
-        yield $this->describe("KEK ($key)", $key, 'ENCRYPT_DECRYPT', 'SYMMETRIC_DEFAULT');
+        yield from $this->describe(
+            "KEK ($key)", $key, 'ENCRYPT_DECRYPT', 'SYMMETRIC_DEFAULT',
+            'Repointing the alias would stop every wrapped key from unwrapping. To change the key, run chronicle:encryption:rotate-kek.',
+        );
 
         if (filter_var($kek['subject_context'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             yield $this->unbound();
         }
     }
 
-    private function describe(string $label, string $key, string $usage, string $spec): DoctorResult
+    /**
+     * The DescribeKey result for a key, then a warning when it is set as an alias.
+     *
+     * @return iterable<DoctorResult>
+     */
+    private function describe(string $label, string $key, string $usage, string $spec, string $aliasRisk): iterable
+    {
+        $metadata = $this->keyMetadata($label, $key);
+
+        if ($metadata instanceof DoctorResult) {
+            yield $metadata;
+
+            return;
+        }
+
+        $result = self::judge($label, $metadata, $usage, $spec);
+
+        yield $result;
+
+        if ($result->status === DoctorStatus::Ok && self::isAlias($key)) {
+            $target = self::text($metadata, 'Arn', self::text($metadata, 'KeyId'));
+
+            yield DoctorResult::warning(
+                "$label is an alias, now pointing at $target",
+                "Set the key ARN $target instead. $aliasRisk",
+            );
+        }
+    }
+
+    /**
+     * The key metadata from one DescribeKey call, or the failure when the call
+     * could not be made.
+     *
+     * @return DoctorResult|array<mixed>
+     */
+    private function keyMetadata(string $label, string $key): DoctorResult|array
     {
         try {
             $this->kms ??= $this->container->make(KmsClient::class);
@@ -153,7 +195,17 @@ final class KmsDoctorCheck implements DoctorCheck
 
         /** @var mixed $metadata */
         $metadata = $result['KeyMetadata'] ?? null;
-        $metadata = is_array($metadata) ? $metadata : [];
+
+        return is_array($metadata) ? $metadata : [];
+    }
+
+    /**
+     * Whether the key is enabled and of the kind the provider needs.
+     *
+     * @param  array<mixed>  $metadata
+     */
+    private static function judge(string $label, array $metadata, string $usage, string $spec): DoctorResult
+    {
         $state = self::text($metadata, 'KeyState');
         $keyUsage = self::text($metadata, 'KeyUsage');
         // KeySpec replaced CustomerMasterKeySpec; older SDKs only know the latter.
@@ -218,6 +270,15 @@ final class KmsDoctorCheck implements DoctorCheck
         }
 
         return SubjectKey::query();
+    }
+
+    /**
+     * An alias name (alias/...) or an alias ARN (arn:...:kms:...:alias/...).
+     */
+    private static function isAlias(string $key): bool
+    {
+        return str_starts_with($key, 'alias/')
+            || preg_match('#^arn:[^:]+:kms:[^:]*:[^:]*:alias/#', $key) === 1;
     }
 
     /**

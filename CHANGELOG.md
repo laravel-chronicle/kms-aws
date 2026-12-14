@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `chronicle:doctor` warns when the KEK `key` or the active signing key's `key_arn` is an alias (`alias/...` or an alias ARN), and names the key ARN it points to (#24). A repointed alias stops every wrapped DEK from unwrapping, or signs with a key the cached public key doesn't match. The README now says to use the key ARN and to rotate with `chronicle:encryption:rotate-kek`.
+
 ---
 
 ## [1.3.0] - 2026-12-14
