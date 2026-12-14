@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Requires `laravel-chronicle/core` ^1.19.1, which fixes the core side of GHSA-3pv4-95w2-273g.
 - The `KmsClient` now has timeouts: 2 seconds to connect, 5 seconds for a request (#23). Before, it had the SDK defaults: no request timeout at all, so a KMS call that hung blocked its caller, and a checkpoint held the stream's lock meanwhile. Set them with `CHRONICLE_KMS_CONNECT_TIMEOUT` and `CHRONICLE_KMS_TIMEOUT` (`connect_timeout` and `timeout` in `config/chronicle-kms.php`); `0` turns one off. A value that is not a number of seconds stops the client from being built, and `chronicle:doctor` names the timeouts in its fix.
 
 ### Fixed
