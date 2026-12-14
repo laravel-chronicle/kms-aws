@@ -332,13 +332,18 @@ Credentials are never read from this config - they flow through the standard AWS
 
 ## Doctor
 
-`php artisan chronicle:doctor` also checks the KMS keys, under the heading "AWS KMS". For every signing key on `AwsKmsSigningProvider` and for a KEK on `KmsKeyEncryptionProvider`, it calls `DescribeKey` once and fails a key that:
+`php artisan chronicle:doctor` also checks the KMS keys, under the heading "AWS KMS". For the active signing key on `AwsKmsSigningProvider`, and for a KEK on `KmsKeyEncryptionProvider` while encryption is on or subject keys are stored, it calls `DescribeKey` once and fails a key that:
 
-- can't be reached with the current credentials, region and permissions (it shows the AWS error code),
+- can't be reached with the current credentials, region and permissions (it shows the AWS error code, never the AWS message),
 - is not enabled, for example disabled or pending deletion,
 - is of the wrong kind: signing needs `SIGN_VERIFY` with `ECC_NIST_P256`, the KEK needs `ENCRYPT_DECRYPT` with `SYMMETRIC_DEFAULT`.
 
-With `subject_context` on, it also warns while active subject keys are not bound to their subject yet. Nothing is reported for a provider you don't use. The check needs `kms:DescribeKey` on each key and changes nothing.
+More:
+
+- A signing key on `AwsKmsSigningProvider` that is not the active key is skipped: it verifies with its cached public key and needs no KMS access.
+- With `subject_context` on, it warns while active subject keys are not bound to their subject yet.
+- Nothing is reported for a provider you don't use, and the KMS client is built only when a KMS key is found.
+- The check needs `kms:DescribeKey` on each key checked and changes nothing.
 
 ## License
 

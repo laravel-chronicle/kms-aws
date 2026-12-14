@@ -49,7 +49,9 @@ function kmsDoctorLiveKeys(): array
 it('passes the real signing key and KEK', function () {
     $keys = kmsDoctorLiveKeys();
     config([
+        'chronicle.signing.active' => 'kms-live',
         'chronicle.signing.keys' => ['kms-live' => ['provider' => AwsKmsSigningProvider::class, 'key_arn' => $keys['signing']]],
+        'chronicle.encryption.enabled' => true,
         'chronicle.encryption.kek' => ['provider' => KmsKeyEncryptionProvider::class, 'key' => $keys['encryption']],
     ]);
 
@@ -62,6 +64,7 @@ it('fails the signing key when it is used as the KEK', function () {
     $keys = kmsDoctorLiveKeys();
     config([
         'chronicle.signing.keys' => [],
+        'chronicle.encryption.enabled' => true,
         'chronicle.encryption.kek' => ['provider' => KmsKeyEncryptionProvider::class, 'key' => $keys['signing']],
     ]);
 
