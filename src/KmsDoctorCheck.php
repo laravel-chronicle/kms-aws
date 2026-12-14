@@ -171,7 +171,7 @@ final class KmsDoctorCheck implements DoctorCheck
         } catch (Throwable $e) {
             return DoctorResult::failure(
                 "$label: the KMS client could not be built (".$e::class.')',
-                'Check the chronicle-kms config: region (AWS_DEFAULT_REGION), version and endpoint.',
+                'Check the chronicle-kms config: region (AWS_DEFAULT_REGION), version, endpoint, and the timeouts (CHRONICLE_KMS_CONNECT_TIMEOUT, CHRONICLE_KMS_TIMEOUT).',
             );
         }
 

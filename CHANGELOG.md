@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `chronicle:doctor` warns when the KEK `key` or the active signing key's `key_arn` is an alias (`alias/...` or an alias ARN), and names the key ARN it points to (#24). A repointed alias stops every wrapped DEK from unwrapping, or signs with a key the cached public key doesn't match. The README now says to use the key ARN and to rotate with `chronicle:encryption:rotate-kek`.
 
+### Changed
+
+- The `KmsClient` now has timeouts: 2 seconds to connect, 5 seconds for a request (#23). Before, it had the SDK defaults: no request timeout at all, so a KMS call that hung blocked its caller, and a checkpoint held the stream's lock meanwhile. Set them with `CHRONICLE_KMS_CONNECT_TIMEOUT` and `CHRONICLE_KMS_TIMEOUT` (`connect_timeout` and `timeout` in `config/chronicle-kms.php`); `0` turns one off. A value that is not a number of seconds stops the client from being built, and `chronicle:doctor` names the timeouts in its fix.
+
 ---
 
 ## [1.3.0] - 2026-12-14

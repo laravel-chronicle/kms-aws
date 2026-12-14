@@ -39,4 +39,20 @@ return [
     |
     */
     'version' => env('CHRONICLE_KMS_VERSION', 'latest'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | KMS timeouts
+    |--------------------------------------------------------------------------
+    |
+    | Seconds to wait for a connection to KMS, and for a whole KMS request.
+    | Without them a KMS call that hangs blocks its caller with no limit; a
+    | checkpoint signs while it holds the stream's lock, so ledger writes wait
+    | too. The SDK retries a failed call, so a call can take longer than one
+    | timeout. Decimals are fine; 0 turns a timeout off.
+    |
+    */
+    'connect_timeout' => env('CHRONICLE_KMS_CONNECT_TIMEOUT', 2),
+
+    'timeout' => env('CHRONICLE_KMS_TIMEOUT', 5),
 ];

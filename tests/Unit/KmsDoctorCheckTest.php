@@ -170,6 +170,16 @@ it('fails a key when the KMS client cannot be built, and goes on', function () {
         ->and($results[0]->fix)->toContain('AWS_DEFAULT_REGION');
 });
 
+it('names the timeouts in the fix when a bad timeout stops the client', function () {
+    kmsDoctorUseSigning();
+    config()->set('chronicle-kms.timeout', 'five');
+
+    $results = kmsDoctor();
+
+    expect(kmsDoctorStatuses($results))->toBe([DoctorStatus::Failure])
+        ->and($results[0]->fix)->toContain('CHRONICLE_KMS_TIMEOUT');
+});
+
 it('passes the active signing key and a KEK of the right kind', function () {
     kmsDoctorUseSigning();
     kmsDoctorUseKek();

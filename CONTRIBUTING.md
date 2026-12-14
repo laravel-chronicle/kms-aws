@@ -60,6 +60,8 @@ The tests use **pre-existing keys that you create out of band and manage yoursel
 
 In CI this tier runs **only on push to `main` and on a nightly schedule - never on `pull_request`**, because fork PRs cannot read the secrets it needs and would otherwise show red checks to external contributors. The unit, PHPStan, and Pint jobs still cover every push and PR, forks included. The job is gated on the opt-in secret, so it stays green (skipping) if the secrets are absent.
 
+In CI the job gets short-lived AWS credentials through GitHub OIDC; no AWS keys are stored in the repo. The role trusts only `main`, a session lasts 15 minutes, and its policy allows `kms:Sign`, `kms:Encrypt`, `kms:Decrypt` and `kms:DescribeKey` on the two test keys and nothing else. That narrow scope is the safeguard, on purpose: the job holds `id-token: write` while it installs dev dependencies without a lock file and runs Pest, so code from any of those dependencies could request a token and use the role. Keep the role this narrow. A new permission for it, or a new secret in this job, needs the same look (#25).
+
 **LocalStack is intentionally not used, and should not be added.** Its KMS emulates the API but does not perform trustworthy HSM-backed cryptography, so for a crypto package it would cost real infrastructure to produce coverage weaker than the existing mocks on the one axis that matters - whether real KMS crypto is compatible with our local verification. If you find a `docker-compose.yml` or LocalStack scaffolding, do not wire it in.
 
 If you're adding behavior whose correctness genuinely depends on further real KMS semantics - key policies, grants, signing-algorithm edge cases - raise it in an issue before expanding the tier; keeping it tiny is deliberate.

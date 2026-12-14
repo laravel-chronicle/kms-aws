@@ -38,6 +38,10 @@ jobs:
       # OIDC: the job trades a GitHub token for short-lived AWS credentials
       # (role in AWS_ROLE_ARN, trusted for this repo's main branch only).
       # No long-lived AWS keys are stored in this repo.
+      # Every step can request a token, including the dev dependencies that
+      # composer installs (no lock file) and Pest runs. Accepted because the
+      # role is limited to Sign/Encrypt/Decrypt/DescribeKey on the two test
+      # keys; keep it that way (#25, CONTRIBUTING.md "The real-AWS tier").
       id-token: write
 
     env:

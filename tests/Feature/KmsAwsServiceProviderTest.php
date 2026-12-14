@@ -22,7 +22,9 @@ it('registers KmsClient as a singleton', function () {
 it('merges the package config with defaults for every key', function () {
     expect(config('chronicle-kms.region'))->toBe('us-east-1')
         ->and(config('chronicle-kms.version'))->toBe('latest')
-        ->and(config('chronicle-kms.endpoint'))->toBeNull();
+        ->and(config('chronicle-kms.endpoint'))->toBeNull()
+        ->and(config('chronicle-kms.connect_timeout'))->toBe(2)
+        ->and(config('chronicle-kms.timeout'))->toBe(5);
 });
 
 it('builds the KmsClient with the default region', function () {
@@ -71,6 +73,47 @@ it('passes the configured version through to the client', function () {
 
     expect(fn () => app(KmsClient::class))
         ->toThrow(UnresolvedApiException::class);
+});
+
+/**
+ * The HTTP options every command of the client is sent with.
+ *
+ * @return array<string, mixed>
+ */
+function kmsHttpOptions(): array
+{
+    return app(KmsClient::class)->getCommand('DescribeKey', ['KeyId' => 'k'])['@http'];
+}
+
+it('builds the KmsClient with a 2 second connect and 5 second request timeout by default', function () {
+    expect(kmsHttpOptions())->toBe(['connect_timeout' => 2.0, 'timeout' => 5.0]);
+});
+
+it('passes configured timeouts through, also as strings from the environment', function () {
+    config()->set('chronicle-kms.connect_timeout', '0.5');
+    config()->set('chronicle-kms.timeout', 10);
+
+    expect(kmsHttpOptions())->toBe(['connect_timeout' => 0.5, 'timeout' => 10.0]);
+});
+
+it('lets 0 turn a timeout off', function () {
+    config()->set('chronicle-kms.timeout', '0');
+
+    expect(kmsHttpOptions()['timeout'])->toBe(0.0);
+});
+
+it('refuses a timeout that is not a number of seconds', function (mixed $value) {
+    config()->set('chronicle-kms.timeout', $value);
+
+    expect(fn () => app(KmsClient::class))
+        ->toThrow(InvalidArgumentException::class, 'chronicle-kms.timeout');
+})->with(['text' => 'five', 'negative' => -1, 'array' => [[5]]]);
+
+it('falls back to the default timeouts for empty values', function () {
+    config()->set('chronicle-kms.connect_timeout', '');
+    config()->set('chronicle-kms.timeout', null);
+
+    expect(kmsHttpOptions())->toBe(['connect_timeout' => 2.0, 'timeout' => 5.0]);
 });
 
 it('lets an app-level re-bind of KmsClient win over this provider', function () {

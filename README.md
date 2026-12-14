@@ -330,7 +330,17 @@ CHRONICLE_KMS_ENDPOINT=http://localhost:4566
 
 # Optional: pin the KMS API version (defaults to 'latest')
 CHRONICLE_KMS_VERSION=latest
+
+# Optional: seconds to wait for a connection, and for a whole request (defaults 2 and 5)
+CHRONICLE_KMS_CONNECT_TIMEOUT=2
+CHRONICLE_KMS_TIMEOUT=5
 ```
+
+About the timeouts:
+
+- Without them a KMS call that hangs blocks its caller with no limit. A checkpoint signs while it holds the stream's lock, so ledger writes to that stream wait too.
+- The SDK retries a failed call, so one call can take a few times the timeout.
+- Decimals are fine. `0` turns a timeout off. An empty value means the default. Anything else, a negative number included, stops the client from being built, and `chronicle:doctor` names the timeouts.
 
 The env vars are enough. To change the config file itself, publish it:
 
