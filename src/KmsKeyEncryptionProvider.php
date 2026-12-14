@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Chronicle\KmsAws;
 
 use Aws\Exception\AwsException;
+use Aws\Exception\CredentialsException;
 use Aws\Kms\KmsClient;
 use Chronicle\Contracts\SubjectBoundKeyEncryptionProvider;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * KMS-backed KEK provider for Chronicle crypto-shredding. Wraps/unwraps per-subject
@@ -61,7 +63,7 @@ final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvide
         $this->kms = $client;
     }
 
-    public function wrap(string $dek): string
+    public function wrap(#[\SensitiveParameter] string $dek): string
     {
         return base64_encode($this->encrypt($dek, null));
     }
@@ -71,7 +73,7 @@ final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvide
      * EncryptionContext and the result is stored as `kms1:` + base64; with it off
      * this is identical to wrap().
      */
-    public function wrapFor(string $dek, string $subjectType, string $subjectId): string
+    public function wrapFor(#[\SensitiveParameter] string $dek, string $subjectType, string $subjectId): string
     {
         if (! $this->subjectContext) {
             return $this->wrap($dek);
@@ -158,7 +160,7 @@ final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvide
     /**
      * @param  array<string, string>|null  $context
      */
-    private function encrypt(string $dek, ?array $context): string
+    private function encrypt(#[\SensitiveParameter] string $dek, ?array $context): string
     {
         $params = ['KeyId' => $this->keyId, 'Plaintext' => $dek];
 
@@ -170,6 +172,8 @@ final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvide
             $result = $this->kms->encrypt($params);
         } catch (AwsException $e) {
             throw $this->sanitizeKmsException('Encrypt', $e);
+        } catch (Throwable $e) {
+            throw $this->sanitizeClientFailure('Encrypt', $e);
         }
 
         $blob = $result->get('CiphertextBlob');
@@ -196,6 +200,8 @@ final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvide
             $result = $this->kms->decrypt($params);
         } catch (AwsException $e) {
             throw $this->sanitizeKmsException('Decrypt', $e);
+        } catch (Throwable $e) {
+            throw $this->sanitizeClientFailure('Decrypt', $e);
         }
 
         $plaintext = $result->get('Plaintext');
@@ -216,11 +222,27 @@ final class KmsKeyEncryptionProvider implements SubjectBoundKeyEncryptionProvide
      * Only the operation name and the AWS error code (safe, non-sensitive metadata)
      * are preserved.
      */
-    protected function sanitizeKmsException(string $operation, AwsException $e): RuntimeException
+    protected function sanitizeKmsException(string $operation, #[\SensitiveParameter] AwsException $e): RuntimeException
     {
         $code = $e->getAwsErrorCode();
         $suffix = is_string($code) && $code !== '' ? " ($code)" : '';
 
         return new RuntimeException("KMS $operation failed$suffix.");
+    }
+
+    /**
+     * Rethrow any other failure of the SDK call - missing credentials, an
+     * endpoint that can't be resolved, a client-side validation error - as a
+     * sanitized RuntimeException, with only its class name.
+     *
+     * SECURITY - such an exception is created inside the SDK, so its trace holds
+     * the request params (for Encrypt, the plaintext DEK), and a
+     * CredentialsException message can name the IAM role. It is not chained.
+     */
+    private function sanitizeClientFailure(string $operation, #[\SensitiveParameter] Throwable $e): RuntimeException
+    {
+        $reason = $e instanceof CredentialsException ? 'no AWS credentials' : (new \ReflectionClass($e))->getShortName();
+
+        return new RuntimeException("KMS $operation failed ($reason).");
     }
 }

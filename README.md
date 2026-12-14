@@ -32,7 +32,7 @@ The package auto-discovers its service provider via Laravel's package discovery.
 
 - PHP 8.2+
 - `ext-openssl`
-- `laravel-chronicle/core` ^1.19
+- `laravel-chronicle/core` ^1.19.1
 - AWS SDK for PHP ^3.0
 
 ---
