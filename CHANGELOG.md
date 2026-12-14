@@ -6,22 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [1.4.0] - 2026-12-14
+
 ### Security
 
-- A plaintext DEK no longer ends up in exception traces ([GHSA-3pv4-95w2-273g](https://github.com/laravel-chronicle/core/security/advisories/GHSA-3pv4-95w2-273g)). With `zend.exception_ignore_args` off, PHP's default when no php.ini sets it, a failed KMS `Encrypt` left the DEK in the exception's trace: as an argument of `wrap()`, `wrapFor()` and `encrypt()`, and in the command of the `AwsException` passed to `sanitizeKmsException()`. These parameters are now `#[\SensitiveParameter]`. The advisory covers core too: upgrade both.
+- A plaintext DEK no longer ends up in exception traces ([GHSA-3pv4-95w2-273g](https://github.com/laravel-chronicle/core/security/advisories/GHSA-3pv4-95w2-273g), #29). With `zend.exception_ignore_args` off, PHP's default when no php.ini sets it, a failed KMS `Encrypt` left the DEK in the exception's trace: as an argument of `wrap()`, `wrapFor()` and `encrypt()`, and in the command of the `AwsException` passed to `sanitizeKmsException()`. These parameters are now `#[\SensitiveParameter]`. The advisory covers core too: upgrade both.
 
 ### Added
 
-- `chronicle:doctor` warns when the KEK `key` or the active signing key's `key_arn` is an alias (`alias/...` or an alias ARN), and names the key ARN it points to (#24). A repointed alias stops every wrapped DEK from unwrapping, or signs with a key the cached public key doesn't match. The README now says to use the key ARN and to rotate with `chronicle:encryption:rotate-kek`.
+- `chronicle:doctor` warns when the KEK `key` or the active signing key's `key_arn` is an alias (`alias/...` or an alias ARN), and names the key ARN it points to (#24, #27). A repointed alias stops every wrapped DEK from unwrapping, or signs with a key the cached public key doesn't match. The README now says to use the key ARN and to rotate with `chronicle:encryption:rotate-kek`.
 
 ### Changed
 
-- Requires `laravel-chronicle/core` ^1.19.1, which fixes the core side of GHSA-3pv4-95w2-273g.
-- The `KmsClient` now has timeouts: 2 seconds to connect, 5 seconds for a request (#23). Before, it had the SDK defaults: no request timeout at all, so a KMS call that hung blocked its caller, and a checkpoint held the stream's lock meanwhile. Set them with `CHRONICLE_KMS_CONNECT_TIMEOUT` and `CHRONICLE_KMS_TIMEOUT` (`connect_timeout` and `timeout` in `config/chronicle-kms.php`); `0` turns one off. A value that is not a number of seconds stops the client from being built, and `chronicle:doctor` names the timeouts in its fix.
+- Requires `laravel-chronicle/core` ^1.19.1, which fixes the core side of GHSA-3pv4-95w2-273g (#29).
+- The `KmsClient` now has timeouts: 2 seconds to connect, 5 seconds for a request (#23, #26). Before, it had the SDK defaults: no request timeout at all, so a KMS call that hung blocked its caller, and a checkpoint held the stream's lock meanwhile. Set them with `CHRONICLE_KMS_CONNECT_TIMEOUT` and `CHRONICLE_KMS_TIMEOUT` (`connect_timeout` and `timeout` in `config/chronicle-kms.php`); `0` turns one off. A value that is not a number of seconds stops the client from being built, and `chronicle:doctor` names the timeouts in its fix.
 
 ### Fixed
 
-- Every failure of a KMS call is now rethrown as a sanitized `RuntimeException`, not only an `AwsException` (#22). A `CredentialsException` came through unchanged, with a message that can name the IAM role and, for `Encrypt`, the plaintext DEK in the request params of its trace. The message is now `KMS <operation> failed (no AWS credentials).`, or names the exception class for any other failure.
+- Every failure of a KMS call is now rethrown as a sanitized `RuntimeException`, not only an `AwsException` (#22, #29). A `CredentialsException` came through unchanged, with a message that can name the IAM role and, for `Encrypt`, the plaintext DEK in the request params of its trace. The message is now `KMS <operation> failed (no AWS credentials).`, or names the exception class for any other failure.
+
+### CI
+
+- The real-AWS tier's `id-token: write` permission is written down as an accepted risk, in CONTRIBUTING.md and next to the permission: the role is limited to the two test keys (#25, #28).
 
 ---
 
