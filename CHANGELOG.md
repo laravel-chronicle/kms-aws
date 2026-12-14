@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `KmsClient` now has timeouts: 2 seconds to connect, 5 seconds for a request (#23). Before, it had the SDK defaults: no request timeout at all, so a KMS call that hung blocked its caller, and a checkpoint held the stream's lock meanwhile. Set them with `CHRONICLE_KMS_CONNECT_TIMEOUT` and `CHRONICLE_KMS_TIMEOUT` (`connect_timeout` and `timeout` in `config/chronicle-kms.php`); `0` turns one off. A value that is not a number of seconds stops the client from being built, and `chronicle:doctor` names the timeouts in its fix.
+
 ---
 
 ## [1.3.0] - 2026-12-14
