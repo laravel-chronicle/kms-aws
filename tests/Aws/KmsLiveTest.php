@@ -269,3 +269,43 @@ it('rejects a tampered ciphertext instead of returning usable output', function 
     expect(fn () => $provider->unwrap($tampered))
         ->toThrow(RuntimeException::class);
 })->group('aws');
+
+it('round-trips a DEK bound to its subject through real KMS', function () {
+    $provider = new KmsKeyEncryptionProvider(
+        config: ['key' => $this->kms['encryptionKeyArn'], 'subject_context' => true],
+        client: $this->kms['client'],
+    );
+
+    foreach (['müller', str_repeat('a', 255)] as $subjectId) {
+        $dek = random_bytes(32);
+
+        $wrapped = $provider->wrapFor($dek, 'App\Models\User', $subjectId);
+
+        expect($wrapped)->toStartWith('kms1:')
+            ->and($provider->unwrapFor($wrapped, 'App\Models\User', $subjectId))->toBe($dek);
+    }
+})->group('aws');
+
+it('rejects a bound wrap unwrapped for another subject', function () {
+    $provider = new KmsKeyEncryptionProvider(
+        config: ['key' => $this->kms['encryptionKeyArn'], 'subject_context' => true],
+        client: $this->kms['client'],
+    );
+
+    $wrapped = $provider->wrapFor(random_bytes(32), 'App\Models\User', 'müller');
+
+    expect(fn () => $provider->unwrapFor($wrapped, 'App\Models\User', 'schmidt'))
+        ->toThrow(RuntimeException::class, 'KMS Decrypt failed (InvalidCiphertextException).');
+})->group('aws');
+
+it('unwraps a legacy unbound wrap through unwrapFor', function () {
+    $provider = new KmsKeyEncryptionProvider(
+        config: ['key' => $this->kms['encryptionKeyArn'], 'subject_context' => true],
+        client: $this->kms['client'],
+    );
+
+    $dek = random_bytes(32);
+    $legacy = $provider->wrap($dek);
+
+    expect($provider->unwrapFor($legacy, 'App\Models\User', 'müller'))->toBe($dek);
+})->group('aws');

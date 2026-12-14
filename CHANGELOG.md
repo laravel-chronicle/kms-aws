@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The config file can be published with `php artisan vendor:publish --tag=chronicle-kms-config`. The 1.0.0 entry said the provider published it, but it never did (#7).
 - Tests that pin the `KmsClient` defaults: region `us-east-1`, no custom endpoint, API version `latest` (#7).
+- Opt-in subject binding for wrapped DEKs (#8). `KmsKeyEncryptionProvider` implements core's `SubjectBoundKeyEncryptionProvider`. With `'subject_context' => env('CHRONICLE_KMS_SUBJECT_CONTEXT', false)` in the KEK config, wraps carry the KMS encryption context `chronicle:purpose` = `subject-dek`, `chronicle:subject_type`, `chronicle:subject_id`, and are stored as `kms1:` + base64. Values without the prefix unwrap without context, and the flag never affects unwrapping. Empty or invalid UTF-8 subject values are refused before any KMS call. See the README for turning it on, re-wrapping legacy rows, and CloudTrail.
+
+### Changed
+
+- Requires `laravel-chronicle/core` ^1.19 (was ^1.12).
 
 ### Fixed
 
