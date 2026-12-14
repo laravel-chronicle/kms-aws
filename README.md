@@ -268,23 +268,27 @@ php artisan chronicle:encryption:rotate-kek --old-key=<same key ARN> --old-kek-i
 
 #### Key policy example
 
-Limit `Decrypt` to calls that carry the Chronicle purpose:
+Deny `Decrypt` on the KEK for the app role unless the call carries the Chronicle purpose. Add it to the key policy:
 
 ```json
 {
-  "Effect": "Allow",
+  "Effect": "Deny",
   "Principal": { "AWS": "arn:aws:iam::111122223333:role/chronicle-app" },
   "Action": "kms:Decrypt",
   "Resource": "*",
   "Condition": {
-    "StringEquals": {
+    "StringNotEquals": {
       "kms:EncryptionContext:chronicle:purpose": "subject-dek"
     }
   }
 }
 ```
 
-This blocks `Decrypt` without context, so it also blocks legacy unbound values. Re-wrap them first.
+- An `Allow` with this condition would not help: the default key policy and IAM policies on the role still allow `Decrypt` without context. Use `Deny`.
+- `StringNotEquals` also matches when the key is absent, so every `Decrypt` without the purpose is denied.
+- Add it only after the flag is on and every row was re-wrapped. Legacy rows can no longer be unwrapped under it.
+- With the flag off, the doctor's round trip is unbound and is denied too.
+- It covers `Decrypt` only. `Encrypt` calls (plain `wrap()`, wraps with the flag off) are not restricted by it.
 
 ### KmsClient options
 
